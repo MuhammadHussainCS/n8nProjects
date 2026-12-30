@@ -1,0 +1,318 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Code Review\n- Read Emails Related to Codes\n- Summarize Code using LLM\n- Add Comments in Code\n- Send commented Code and summary of code back to me\n",
+        "width": 432
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -304,
+        -752
+      ],
+      "typeVersion": 1,
+      "id": "3f3f7a2a-a130-43cf-abd0-165d889f0166",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "includeSpamTrash": true,
+          "readStatus": "unread"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -208,
+        -544
+      ],
+      "id": "2741dc01-6103-425f-a22a-3790344a4a27",
+      "name": "Gmail Trigger",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "EI2R0ziDfSLBfzCe",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "adbfae98-36d5-4811-a8fb-77fb35e8ae3f",
+              "leftValue": "={{ $json.subject }}",
+              "rightValue": "AI-REVIEW-RESULT",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        16,
+        -544
+      ],
+      "id": "e303ab06-008f-4283-bb55-2e3da5732198",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a programming code detection assistant.\n\nAnalyze the following email:\n\n{{ $('Gmail Trigger').first().json.text }}\n\nDetermine whether the email contains actual\nprogramming code.\n\nRules:\n1. Detect code written in any programming language.\n2. Ignore normal emails without programming code.\n3. Ignore emails that only discuss programming concepts.\n4. If code is present, respond YES.\n5. Otherwise, respond NO.\n\nReturn ONLY one word: YES or NO.",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Only one word ans either YES or NO"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        256,
+        -560
+      ],
+      "id": "c5ed2643-f229-4891-a47c-373a68be8c30",
+      "name": "Basic LLM Chain1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "9807e6a8-f2e0-4e90-ab20-9e9001fe76a2",
+              "leftValue": "={{ $json.text }}",
+              "rightValue": "YES",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        592,
+        -560
+      ],
+      "id": "0d96a996-3ab6-4a57-b7b6-4ed4cd470112",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "sendTo": "mhussain.dev.cs@gmail.com",
+        "subject": "AI-CODE-REVIEW",
+        "emailType": "text",
+        "message": "={{ $json.text }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1168,
+        -576
+      ],
+      "id": "dc833172-9dca-4b8c-b931-2ef997571930",
+      "name": "Send a message",
+      "webhookId": "2cfc1c93-af64-4625-b280-56600fd16ab3",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "EI2R0ziDfSLBfzCe",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an expert software engineer and\nprogramming instructor.\n\nAnalyze the programming code contained in\nthe following email:\n\n{{ $('Gmail Trigger').first().json.text }}\n\nPerform the following tasks:\n\nTASK 1: COMMENTED CODE\n\n1. Identify the programming language.\n2. Reproduce the complete original code.\n3. Add meaningful comments explaining the logic.\n4. Explain important functions, variables,\n   loops, and conditions.\n5. Preserve the original functionality.\n6. Do not modify the code unnecessarily.\n\nTASK 2: CODE SUMMARY\n\nProvide a beginner-friendly explanation covering:\n\n1. What the program does.\n2. How the program works step by step.\n3. Important programming concepts used.\n4. Expected input and output.\n\nTASK 3: CODE REVIEW\n\nIdentify:\n1. Potential bugs.\n2. Security issues, if any.\n3. Possible improvements.\n\nIf no issues are found, state that clearly.\n\nOUTPUT FORMAT:\n\nPROGRAMMING LANGUAGE:\n[Language]\n\nCOMMENTED CODE:\n[Complete code with comments]\n\nCODE SUMMARY:\n[Simple explanation]\n\nPOTENTIAL IMPROVEMENTS:\n[Suggestions]\n\nKeep explanations clear, accurate,\nand beginner-friendly.\n",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Format your entire response professionally for Gmail using clean, readable plain text. Do not use Markdown symbols such as **, ##, or ``` or any other thing that does not get formatted in gmail.  Ensure the code is complete, properly formatted, and directly copy-pasteable into a compiler or IDE without removing any extra text, headings, quotation marks, or symbols. Keep all explanations outside the code, except valid programming comments. Preserve the original functionality and ensure the code is syntactically correct and executable with the required dependencies.One more thing use minimum no of tokens so that i can call API Multiple times"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        816,
+        -576
+      ],
+      "id": "de680cba-7c2f-4514-82fb-59b331de4ba0",
+      "name": "Basic LLM Chain 2"
+    },
+    {
+      "parameters": {
+        "model": "allam-2-7b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        320,
+        -416
+      ],
+      "id": "315f1232-4d30-4f0b-8c98-a967cba3959e",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "qsa5RWSXwUjzAztb",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "allam-2-7b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        880,
+        -432
+      ],
+      "id": "03c123aa-39b6-4253-9686-92757b82a296",
+      "name": "Groq Chat Model1",
+      "credentials": {
+        "groqApi": {
+          "id": "qsa5RWSXwUjzAztb",
+          "name": "Groq account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain1": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain 2": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain 2",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "6dd19afe-efa1-4645-b4e3-27b1910ad193",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "4036e1a36cd0520f7a76c56e733d347f2c010ccfbbcd87b85e8216fe868809fb"
+  },
+  "nodeGroups": [],
+  "id": "PKQyiFlU3Bs0RomU",
+  "tags": []
+}
