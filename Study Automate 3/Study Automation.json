@@ -1,0 +1,698 @@
+{
+  "name": "Study Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "documentId": {
+          "__rl": true,
+          "value": "1wmaHMqpDNPcFeV1pGOHmLC1wjDxY1uBqgYMuOKD9yYI",
+          "mode": "list",
+          "cachedResultName": "Study Automation",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1wmaHMqpDNPcFeV1pGOHmLC1wjDxY1uBqgYMuOKD9yYI/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1wmaHMqpDNPcFeV1pGOHmLC1wjDxY1uBqgYMuOKD9yYI/edit#gid=0"
+        },
+        "event": "rowAdded",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [
+        -928,
+        -112
+      ],
+      "id": "da7584f4-9471-424d-9946-67bbc78392a5",
+      "name": "Google Sheets Trigger",
+      "credentials": {
+        "googleSheetsTriggerOAuth2Api": {
+          "id": "NaKq8pP9Di68Sjyy",
+          "name": "Google Sheets Trigger account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Create study material for this topic: {{ $('Google Sheets Trigger').first().json['TOPIC NAME'] }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You make accurate study material for a first-semester CS student. Do NOT reply in JSON. Reply in exactly this layout, with these marker lines and nothing before them.  ===EXPLANATION=== 250 words in simple plain English with an example. ===MERMAID=== flowchart TD code, at most 8 nodes, quoted labels in square brackets. ===QUIZ=== Q: write the question here A) first option B) second option C) third option D) fourth option ANSWER: correct letter only (5 questions in total, each starting with Q:) ===FLASHCARDS=== question ||| short answer (10 lines in total, one card per line)"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        -416,
+        -112
+      ],
+      "id": "bdb0cab1-a8dd-4868-ba27-ec1e872e1ebf",
+      "name": "Basic LLM Chain",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-20b",
+        "options": {
+          "maxTokensToSample": 4096,
+          "temperature": 0.2
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -176,
+        64
+      ],
+      "id": "bfaf503b-fb09-4f01-9a24-0dbf14d28820",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "qsa5RWSXwUjzAztb",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Basic LLM Chain').first().json;\nconst t = String(input.text ?? input.output ?? '').replace(/\\*\\*|```(mermaid)?/g, '');\n\nif (!t.trim()) {\n  if ($runIndex >= 2) {\n    throw new Error('LLM returned no text 3 times');\n  }\n  return [{ json: { ok: false } }];\n}\n\n// Split the reply into sections\nconst parts = t.split(/={2,}\\s*([A-Za-z ]+?)\\s*={2,}/);\nconst s = {};\nfor (let i = 1; i < parts.length; i += 2) {\n  s[parts[i].replace(/\\s/g, '').toUpperCase()] = parts[i + 1].trim();\n}\n\n// Quiz: each question ends with its ANSWER line\nconst blocks = [...(s.QUIZ || '').matchAll(/([\\s\\S]*?)ANSWER\\s*:?\\s*\\(?([A-D])\\b[^\\n]*/gi)];\nconst quiz = blocks.map(([, body, ans]) => {\n  const [first, ...rest] = body.trim().split(/\\s+\\(?[A-Da-d]\\)\\s+|\\n\\s*[A-D]\\.\\s+/);\n  const question = first.replace(/^\\s*(Q\\s*\\d*\\s*[:.)]|\\d+\\s*[.)])\\s*/i, '').trim();\n  const options = rest.map(o => o.trim());\n  const letter = ans.toUpperCase();\n  return { question, options, answer: letter + ') ' + options['ABCD'.indexOf(letter)] };\n});\n\n// Flashcards\nconst flashcards = (s.FLASHCARDS || '').split('\\n')\n  .filter(line => line.includes('|||'))\n  .map(line => {\n    const [front, back] = line.split('|||');\n    return { front: front.replace(/^\\s*(\\d+[.)]|-)\\s*/, '').trim(), back: back.trim() };\n  });\n\n// Check every section\nconst problems = [];\nif (!s.EXPLANATION) problems.push('explanation');\nif (!s.MERMAID) problems.push('mermaid');\nif (!quiz.length || quiz.some(q => q.options.length !== 4)) problems.push('quiz');\nif (!flashcards.length) problems.push('flashcards');\n\nif (problems.length) {\n  if ($runIndex >= 2) {\n    throw new Error('Failed 3 times. Problem in: ' + problems.join(', ') +\n      ' | LLM sent: ' + t.slice(0, 200));\n  }\n  return [{ json: { ok: false } }];\n}\n\n// Build quiz text with answers at the end\nconst questions = quiz.map((q, i) =>\n  (i + 1) + '. ' + q.question + '\\n' +\n  q.options.map((o, j) => '   ' + 'ABCD'[j] + ') ' + o).join('\\n')\n).join('\\n\\n');\n\nconst answers = quiz.map((q, i) => (i + 1) + '. ' + q.answer).join('\\n');\nconst quizText = questions + '\\n\\n\\nANSWERS\\n' + answers;\n\nconst data = { explanation: s.EXPLANATION, mermaid: s.MERMAID, quiz, flashcards };\n\nreturn [{ json: { ok: true, ...data, quizText, output: data } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        -176
+      ],
+      "id": "937073a5-fa33-4db1-b596-c91aca56d27a",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "resource": "folder",
+        "name": "={{ $('Google Sheets Trigger').item.json['TOPIC NAME'] }}",
+        "driveId": {
+          "__rl": true,
+          "value": "My Drive",
+          "mode": "list",
+          "cachedResultName": "My Drive",
+          "cachedResultUrl": "https://drive.google.com/drive/my-drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "1eP7GZga_6wR9QxOJ-90Nakk2nKkZckrZ",
+          "mode": "list",
+          "cachedResultName": "Study Automate",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/1eP7GZga_6wR9QxOJ-90Nakk2nKkZckrZ"
+        },
+        "options": {
+          "folderColorRgb": "#263E0D"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        576,
+        -224
+      ],
+      "id": "d0a7fad3-1cc9-46e5-bb47-1c07e7d6bfb5",
+      "name": "Create Topic Name Folder",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "dfKr1rZ7FJWoBc8t",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "folderId": "={{ $json.id }}",
+        "title": "={{ $('Google Sheets Trigger').item.json['TOPIC NAME'] }}"
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        800,
+        -224
+      ],
+      "id": "c0332a58-c297-4b3e-ade6-8ec99e4f00ef",
+      "name": "Topic Explanation Doc Creation",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "jsHusWtaIGcGrprY",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $('Code in JavaScript').item.json.output.explanation }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        -224
+      ],
+      "id": "96b804de-ef81-4798-9fbd-1fbbc57decc5",
+      "name": "Filling Explanation Doc",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "jsHusWtaIGcGrprY",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "folderId": "={{ $('Create Topic Name Folder').item.json.id }}",
+        "title": "={{ $('Google Sheets Trigger').item.json['TOPIC NAME'] }} QUIZ"
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        -224
+      ],
+      "id": "d8b72f03-2727-4ec2-b3ac-f0bcad78e0c3",
+      "name": "Topic Quiz Doc Creation",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "jsHusWtaIGcGrprY",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $('Code in JavaScript').first().json.quizText }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        -224
+      ],
+      "id": "8cfc6231-cc16-4ad8-8193-c33ccfbd30cd",
+      "name": "Filling Quiz Doc",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "jsHusWtaIGcGrprY",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://kroki.io/mermaid/png",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain",
+        "body": "={{ $('Code in JavaScript').first().json.mermaid }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1696,
+        -224
+      ],
+      "id": "bd12cfcd-1950-4c72-b59d-6418800fdb91",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "name": "diagram.png",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $('Create Topic Name Folder').item.json.id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1920,
+        -224
+      ],
+      "id": "bfbce74b-3473-4a37-b4ab-a65e4cffbe44",
+      "name": "Upload file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "dfKr1rZ7FJWoBc8t",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const cards = $('Code in JavaScript').first().json.flashcards;\nconst safe = JSON.stringify(cards).replace(/</g, '\\\\u003c');\n\nconst html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<style>\n  body { font-family: sans-serif; max-width: 500px; margin: auto; padding: 16px; text-align: center; }\n  #card { min-height: 220px; display: flex; align-items: center; justify-content: center;\n          border: 2px solid #4a6cf7; border-radius: 16px; padding: 20px; font-size: 22px; cursor: pointer; }\n  #card.back { background: #4a6cf7; color: white; }\n  button { font-size: 18px; padding: 10px 24px; margin: 16px 6px; }\n</style>\n</head>\n<body>\n<p id=\"count\"></p>\n<div id=\"card\"></div>\n<button id=\"prev\">Previous</button>\n<button id=\"next\">Next</button>\n<script>\n  const cards = ${safe};\n  let i = 0, back = false;\n  const el = id => document.getElementById(id);\n  function show() {\n    el('card').textContent = back ? cards[i].back : cards[i].front;\n    el('card').className = back ? 'back' : '';\n    el('count').textContent = (i + 1) + ' / ' + cards.length;\n  }\n  function move(step) {\n    i = (i + step + cards.length) % cards.length;\n    back = false;\n    show();\n  }\n  el('card').onclick = () => { back = !back; show(); };\n  el('prev').onclick = () => move(-1);\n  el('next').onclick = () => move(1);\n  show();\n</script>\n</body>\n</html>`;\n\nreturn [{\n  json: {},\n  binary: {\n    data: {\n      data: Buffer.from(html).toString('base64'),\n      mimeType: 'text/html',\n      fileName: 'flashcards.html'\n    }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2144,
+        -224
+      ],
+      "id": "e80237e1-d080-4fa3-bdcf-e1e672d882a3",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "name": "flashcards.html",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $('Create Topic Name Folder').item.json.id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2368,
+        -224
+      ],
+      "id": "49799a66-e90a-4346-b94b-c165be87125d",
+      "name": "Upload file1",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "dfKr1rZ7FJWoBc8t",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1wmaHMqpDNPcFeV1pGOHmLC1wjDxY1uBqgYMuOKD9yYI",
+          "mode": "list",
+          "cachedResultName": "Study Automation",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1wmaHMqpDNPcFeV1pGOHmLC1wjDxY1uBqgYMuOKD9yYI/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1wmaHMqpDNPcFeV1pGOHmLC1wjDxY1uBqgYMuOKD9yYI/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "TOPIC NAME": "={{ $('Google Sheets Trigger').item.json['TOPIC NAME'] }}",
+            "GOOGLE DRIVE": "=https://drive.google.com/drive/folders/{{ $('Create Topic Name Folder').item.json.id }}"
+          },
+          "matchingColumns": [
+            "TOPIC NAME"
+          ],
+          "schema": [
+            {
+              "id": "TOPIC NAME",
+              "displayName": "TOPIC NAME",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "GOOGLE DRIVE",
+              "displayName": "GOOGLE DRIVE",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2592,
+        -224
+      ],
+      "id": "85f49caa-129d-4e7f-b9f1-77f8f26e006c",
+      "name": "Update row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1yI8rAjf5WMu9J7C",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "9141e619-8a64-40bc-a926-d6f6bed3a8d5",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        352,
+        -176
+      ],
+      "id": "94abce18-81bc-4357-95db-f1f6fa2bb614",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "amount": 35
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.3,
+      "position": [
+        576,
+        0
+      ],
+      "id": "abd09fba-1a26-4384-a75b-8d7d96036882",
+      "name": "Wait",
+      "webhookId": "4e287f60-05e5-423c-905d-79924c46853b"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "75a3d87b-85ca-4be7-aaba-1f8dd71a3e1d",
+              "leftValue": "={{ $json['TOPIC NAME'] }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -704,
+        -112
+      ],
+      "id": "ace9fec3-96c7-4457-bac9-e87085ab4f89",
+      "name": "If1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Google Sheets Trigger": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Topic Name Folder": {
+      "main": [
+        [
+          {
+            "node": "Topic Explanation Doc Creation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Topic Explanation Doc Creation": {
+      "main": [
+        [
+          {
+            "node": "Filling Explanation Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filling Explanation Doc": {
+      "main": [
+        [
+          {
+            "node": "Topic Quiz Doc Creation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Topic Quiz Doc Creation": {
+      "main": [
+        [
+          {
+            "node": "Filling Quiz Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filling Quiz Doc": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Upload file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload file": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Upload file1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload file1": {
+      "main": [
+        [
+          {
+            "node": "Update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Create Topic Name Folder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "404899bd-25c9-4280-bc01-ffcc76ba23fe",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "4036e1a36cd0520f7a76c56e733d347f2c010ccfbbcd87b85e8216fe868809fb"
+  },
+  "nodeGroups": [],
+  "id": "VzYkppno8MoPU7xS",
+  "tags": []
+}
